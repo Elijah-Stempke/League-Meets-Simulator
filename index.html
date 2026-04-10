@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>League Simulator</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-title-row">
+        <span class="sidebar-title">My Leagues</span>
+        <button class="new-league-btn" id="newLeagueBtn" title="Create new league">+</button>
+      </div>
+      <div class="gender-toggle">
+        <button class="gender-btn active" data-gender="M">Boys</button>
+        <button class="gender-btn" data-gender="F">Girls</button>
+      </div>
+    </div>
+    <div class="sidebar-scroll" id="sidebarScroll">
+      <!-- Leagues rendered here by JS -->
+    </div>
+  </div>
+
+  <!-- MAIN PANEL -->
+  <div class="main" id="mainPanel">
+    <div class="empty-state">
+      <div class="empty-icon">🏆</div>
+      <div class="empty-title">Select a meet or league</div>
+      <div class="empty-sub">Choose from the sidebar to get started, or create a new league.</div>
+    </div>
+  </div>
+
+</div>
+
+<!-- CREATE LEAGUE WIZARD MODAL -->
+<div class="modal-backdrop" id="wizardModal" style="display:none;">
+  <div class="wizard-container">
+    <div class="wizard-header">
+      <span class="wizard-title">Create League</span>
+      <button class="modal-close" id="wizardClose">×</button>
+    </div>
+    <div class="wizard-body" id="wizardBody">
+      <!-- Steps rendered by JS -->
+    </div>
+  </div>
+</div>
+
+<!-- MARK WINNER MODAL -->
+<div class="modal-backdrop" id="winnerModal" style="display:none;">
+  <div class="modal-box">
+    <div class="modal-header">
+      <span class="modal-title">Mark actual winner</span>
+      <button class="modal-close" id="winnerModalClose">×</button>
+    </div>
+    <div class="modal-body" id="winnerModalBody">
+      <!-- Rendered by JS -->
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
