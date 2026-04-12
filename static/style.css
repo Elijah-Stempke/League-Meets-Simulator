@@ -128,7 +128,24 @@ body {
 }
 .league-name-row:hover { background: #f5f4f0; }
 .league-name-row.active { background: #E6F1FB; color: var(--color-blue-text); border-radius: 6px; margin: 0 6px; }
-.league-chevron { margin-left: auto; font-size: 10px; color: #bbb; transition: transform 0.15s; }
+.league-name-row:hover .league-delete-btn { opacity: 1; }
+
+.league-delete-btn {
+  opacity: 0;
+  background: none;
+  border: none;
+  font-size: 12px;
+  color: #bbb;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: opacity 0.1s;
+}
+.league-delete-btn:hover { color: #E24B4A; background: #fcebeb; }
+
+.league-chevron { font-size: 10px; color: #bbb; transition: transform 0.15s; }
 .league-chevron.open { transform: rotate(90deg); }
 
 .team-block { }

@@ -1,13 +1,17 @@
 import json
+import time
+import random
 import threading
 from flask import Flask, jsonify, request, render_template
 from database import (
     init_db, get_db,
+    get_default_athlete_order,
     get_events_for_gender,
     compute_dual_meet_total, compute_finals_total,
     DUAL_MEET_POINTS, FINALS_POINTS, FINALS_STANDING_POINTS
 )
-from scraper import verify_team_id, scrape_team, scrape_event_for_meet
+from scraper import scrape_team, scrape_event_for_teams
+from database import is_field_event
 from itertools import combinations
 
 app = Flask(__name__)
@@ -40,7 +44,7 @@ def get_leagues():
 def create_league():
     data = request.json
     name = data.get("name", "").strip()
-    teams = data.get("teams", [])  # [{name, athletic_net_id}, ...]
+    teams = data.get("teams", [])  # [{athletic_net_id}, ...]
 
     if not name or len(teams) != 5:
         return jsonify({"error": "League name and exactly 5 teams required"}), 400
@@ -51,24 +55,39 @@ def create_league():
         league_id = cur.lastrowid
 
         team_ids = []
+        anet_ids = []
         for t in teams:
+            anet_id = t["athletic_net_id"]
             cur2 = conn.execute(
                 "INSERT INTO teams (league_id, name, athletic_net_id) VALUES (?, ?, ?)",
-                (league_id, t["name"], t["athletic_net_id"])
+                (league_id, f"Team {anet_id}", anet_id)
             )
             team_ids.append(cur2.lastrowid)
+            anet_ids.append(anet_id)
 
-        # Auto-generate all dual meet matchups (C(5,2) = 10)
         for t1, t2 in combinations(team_ids, 2):
             conn.execute(
                 "INSERT INTO dual_meets (league_id, team1_id, team2_id) VALUES (?, ?, ?)",
                 (league_id, t1, t2)
             )
-
-        # Create finals entry
         conn.execute("INSERT INTO finals (league_id) VALUES (?)", (league_id,))
-
         conn.commit()
+
+        # Auto-trigger scrape for all teams
+        def run_all_scrapes(t_ids, a_ids):
+            for tid, anet_id in zip(t_ids, a_ids):
+                job_key = f"team_{tid}_B"
+                scrape_status[job_key] = {"running": True, "message": f"Scraping {anet_id}..."}
+                try:
+                    scrape_team(tid, anet_id, "B",
+                        status_callback=lambda msg, k=job_key: scrape_status.update({k: {"running": True, "message": msg}}))
+                    scrape_status[job_key] = {"running": False, "message": "Done"}
+                except Exception as e:
+                    scrape_status[job_key] = {"running": False, "message": f"Error: {e}"}
+                time.sleep(random.uniform(2.0, 3.0))
+
+        threading.Thread(target=run_all_scrapes, args=(team_ids, anet_ids), daemon=True).start()
+
         return jsonify({"id": league_id, "name": name}), 201
     finally:
         conn.close()
@@ -117,14 +136,6 @@ def get_teams(league_id):
     conn.close()
     return jsonify([dict(t) for t in teams])
 
-
-@app.route("/api/verify-team/<athletic_net_id>", methods=["GET"])
-def verify_team(athletic_net_id):
-    """Verify a team ID against athletic.net and return the team name."""
-    name = verify_team_id(athletic_net_id)
-    if name:
-        return jsonify({"valid": True, "name": name})
-    return jsonify({"valid": False, "name": None})
 
 
 # ---------------------------
@@ -182,7 +193,7 @@ def get_dual_meet_event_order(meet_id):
     else:
         # Auto-generate default order from PRs (sorted fastest to slowest)
         meet = conn.execute("SELECT team1_id, team2_id FROM dual_meets WHERE id = ?", (meet_id,)).fetchone()
-        athlete_ids = _get_default_order(
+        athlete_ids = get_default_athlete_order(
             [meet["team1_id"], meet["team2_id"]], event_name, gender, conn
         )
 
@@ -259,7 +270,7 @@ def get_finals_event_order(finals_id):
             "SELECT id FROM teams WHERE league_id = ?", (finals_row["league_id"],)
         ).fetchall()
         team_ids = [t["id"] for t in teams]
-        athlete_ids = _get_default_order(team_ids, event_name, gender, conn)
+        athlete_ids = get_default_athlete_order(team_ids, event_name, gender, conn)
 
     athletes = _fetch_athletes_by_ids(athlete_ids, conn)
     conn.close()
@@ -391,14 +402,14 @@ def scrape_team_route():
     athletic_net_id = data.get("athletic_net_id")
     gender = data.get("gender", "M")
 
-    job_key = f"team_{team_id}_{gender}"
+    job_key = f"team_{team_id}_B"
     if scrape_status.get(job_key, {}).get("running"):
         return jsonify({"error": "Scrape already in progress"}), 409
 
     def run():
         scrape_status[job_key] = {"running": True, "message": "Starting..."}
         try:
-            scrape_team(team_id, athletic_net_id, gender,
+            scrape_team(team_id, athletic_net_id, "B",
                         status_callback=lambda msg: scrape_status.update({job_key: {"running": True, "message": msg}}))
             scrape_status[job_key] = {"running": False, "message": "Done"}
         except Exception as e:
@@ -444,7 +455,7 @@ def scrape_event_route():
     def run():
         scrape_status[job_key] = {"running": True, "message": f"Syncing {event_name}..."}
         try:
-            scrape_event_for_meet(team_ids, anet_ids, event_name, gender)
+            scrape_event_for_teams(team_ids, anet_ids, event_name, gender)
             scrape_status[job_key] = {"running": False, "message": "Done"}
         except Exception as e:
             scrape_status[job_key] = {"running": False, "message": f"Error: {e}"}
@@ -462,18 +473,6 @@ def scrape_job_status(job_key):
 # ---------------------------
 # HELPERS
 # ---------------------------
-
-def _get_default_order(team_ids, event_name, gender, conn):
-    """Return athlete IDs sorted by PR (fastest first) across given teams."""
-    placeholders = ",".join("?" * len(team_ids))
-    rows = conn.execute(
-        f"""SELECT id, pr_seconds FROM athlete_prs
-            WHERE team_id IN ({placeholders}) AND event_name = ? AND gender = ?
-            ORDER BY pr_seconds ASC""",
-        (*team_ids, event_name, gender)
-    ).fetchall()
-    return [r["id"] for r in rows]
-
 
 def _fetch_athletes_by_ids(athlete_ids, conn):
     """Return athlete dicts in the given ID order."""
@@ -494,4 +493,4 @@ def _fetch_athletes_by_ids(athlete_ids, conn):
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(debug=False, host="0.0.0.0", port=5000)
