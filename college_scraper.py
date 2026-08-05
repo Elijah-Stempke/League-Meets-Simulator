@@ -91,20 +91,12 @@ _JWT_RE = re.compile(r"^eyJ[\w-]+\.[\w-]+\.[\w-]+$")
 # specifically trying to avoid.
 # ---------------------------------------------------------------------------
 
-def _find_athlete_list(payload):
-    """Locate the roster array in a GetAthletes response."""
-    if isinstance(payload, list):
-        return payload
-    if isinstance(payload, dict):
-        for value in payload.values():
-            if (isinstance(value, list) and value and isinstance(value[0], dict)
-                    and "ID" in value[0] and "Name" in value[0]):
-                return value
-    return []
-
-
-def _find_results_list(payload):
-    """Locate the result objects in a GetAthleteBioData response."""
+def _find_list_with(payload, *required_keys):
+    """
+    Return every list in the payload whose entries carry all of required_keys,
+    concatenated. Identifies data by shape so an unexpected envelope key can't
+    silently produce an empty result.
+    """
     if isinstance(payload, list):
         lists = [payload]
     elif isinstance(payload, dict):
@@ -112,11 +104,32 @@ def _find_results_list(payload):
     else:
         return []
 
-    results = []
+    out = []
     for lst in lists:
-        if lst and isinstance(lst[0], dict) and "IDResult" in lst[0]:
-            results.extend(lst)
-    return results
+        if lst and isinstance(lst[0], dict) and all(k in lst[0] for k in required_keys):
+            out.extend(lst)
+    return out
+
+
+def _find_athlete_list(payload):
+    """Locate the roster array in a GetAthletes response."""
+    return _find_list_with(payload, "ID", "Name")
+
+
+def _find_season_best_list(payload):
+    """Locate the result array in a GetSeasonBest response."""
+    return _find_list_with(payload, "IDAthlete")
+
+
+def _find_results_list(payload):
+    """Locate the result objects in a GetAthleteBioData response."""
+    return _find_list_with(payload, "IDResult")
+
+
+def _team_name_from(payload):
+    if isinstance(payload, dict):
+        return (payload.get("teamName") or payload.get("TeamName") or "").strip() or None
+    return None
 
 
 def _collect_jwts(obj, depth=0, found=None):
@@ -180,12 +193,40 @@ def _fetch_team_context(team_id, season, creds):
     return name, token
 
 
-def fetch_college_roster(team_id, gender, season, creds):
+def _roster_via_season_best(team_id, gender, season, creds):
     """
-    Return (college_name, [(athlete_id, athlete_name), ...]) for one college.
+    Roster from GetSeasonBest — the API behind the very
+    /cross-country/{season}/season-bests page the old Selenium scraper read,
+    and it takes a plain teamId. Returns (team_name, athletes, raw_count).
+    """
+    data = _api_get(
+        "/api/v1/TeamHome/GetSeasonBest",
+        {"teamId": team_id, "seasonId": season},
+        creds,
+    )
+    records = _find_season_best_list(data)
 
-    Replaces the old Selenium pass over the season-bests page and its brittle
-    'div.gender-section' / h4 gender heuristic.
+    athletes, seen = [], set()
+    for rec in records:
+        athlete_id = rec.get("IDAthlete")
+        if not athlete_id or athlete_id in seen:
+            continue
+        if rec.get("GenderID") != gender:
+            continue
+        name = f"{rec.get('FirstName', '')} {rec.get('LastName', '')}".strip()
+        if not name:
+            continue
+        seen.add(athlete_id)
+        athletes.append((athlete_id, name))
+
+    return _team_name_from(data), athletes, len(records)
+
+
+def _roster_via_get_athletes(team_id, gender, season, creds):
+    """
+    Roster from GetAthletes. This endpoint resolves the team from a team-scoped
+    'anettokens' JWT rather than the query string, so it only works when that
+    token can be found. Returns (team_name, athletes, raw_count).
     """
     college_name, team_token = _fetch_team_context(team_id, season, creds)
 
@@ -196,20 +237,52 @@ def fetch_college_roster(team_id, gender, season, creds):
         creds,
         extra_headers=extra,
     )
+    entries = _find_athlete_list(data)
 
-    athletes = []
-    seen = set()
-    for entry in _find_athlete_list(data):
-        if entry.get("Gender") != gender:
-            continue
+    athletes, seen = [], set()
+    for entry in entries:
         athlete_id = entry.get("ID")
         name = (entry.get("Name") or "").strip()
         if not athlete_id or not name or athlete_id in seen:
             continue
+        if entry.get("Gender") != gender:
+            continue
         seen.add(athlete_id)
         athletes.append((athlete_id, name))
 
-    return (college_name or f"Team {team_id}"), athletes
+    return college_name, athletes, len(entries)
+
+
+def fetch_college_roster(team_id, gender, season, creds):
+    """
+    Return (college_name, athletes, note) for one college.
+
+    GetSeasonBest is tried first because it accepts a plain teamId and is
+    already proven against this API elsewhere in the project. GetAthletes is
+    the fallback, since it needs a team-scoped token we may not be able to get.
+
+    `note` describes what actually came back, so an empty roster reports why
+    instead of just vanishing.
+    """
+    notes = []
+    college_name = None
+
+    for label, fetch in (
+        ("GetSeasonBest",  _roster_via_season_best),
+        ("GetAthletes",    _roster_via_get_athletes),
+    ):
+        try:
+            name, athletes, raw_count = fetch(team_id, gender, season, creds)
+        except Exception as e:
+            notes.append(f"{label} failed: {e}")
+            continue
+
+        college_name = college_name or name
+        if athletes:
+            return (college_name or f"Team {team_id}"), athletes, f"{label}: {len(athletes)} athlete(s)"
+        notes.append(f"{label}: {raw_count} record(s) returned, 0 matched gender={gender}")
+
+    return (college_name or f"Team {team_id}"), [], "; ".join(notes)
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +433,23 @@ def fetch_athlete_hs_prs(athlete_id, tf_events, xc_events, creds, school_cache):
     return hs_school, marks
 
 
+def _season_hint(team_id, gender, season, creds):
+    """
+    When the configured season comes back empty, check the neighbouring seasons
+    so the error can name the one that actually has data. Purely diagnostic —
+    it never changes which season gets scraped.
+    """
+    for candidate in (season + 1, season - 1):
+        try:
+            _, athletes, _ = _roster_via_season_best(team_id, gender, candidate, creds)
+        except Exception:
+            continue
+        if athletes:
+            return (f" Season {candidate} does have {len(athletes)} athlete(s) for team "
+                    f"{team_id} — set xc_season = {candidate} in config.py.")
+    return ""
+
+
 # ---------------------------------------------------------------------------
 # MAIN ENTRY POINT
 # ---------------------------------------------------------------------------
@@ -405,6 +495,7 @@ def run_college_scrape(team_ids, gender, selected_events, status_callback=None):
         return None, f"Athletic.net credentials problem: {e}"
 
     all_results = []   # (athlete_id, name, college_name, hs_school, marks)
+    roster_notes = []  # why a team came back empty, surfaced in the final error
     school_cache = {}
     n_teams = len(team_ids)
 
@@ -423,19 +514,17 @@ def run_college_scrape(team_ids, gender, selected_events, status_callback=None):
             # ── 1. Roster ─────────────────────────────────────────────────
             team_cb(f"[{t_idx+1}/{n_teams}] Fetching roster for team {team_id}...", 2)
             try:
-                college_name, athletes = fetch_college_roster(
+                college_name, athletes, note = fetch_college_roster(
                     team_id, gender, COLLEGE_XC_SEASON, creds
                 )
             except Exception as e:
-                team_cb(f"[{t_idx+1}/{n_teams}] Error loading team {team_id}: {e}", 100)
-                continue
+                note = f"unexpected error: {e}"
+                college_name, athletes = f"Team {team_id}", []
 
             if not athletes:
-                team_cb(
-                    f"[{t_idx+1}/{n_teams}] No {'men' if gender == 'M' else 'women'} "
-                    f"found for team {team_id} in season {COLLEGE_XC_SEASON} — skipping.",
-                    100,
-                )
+                detail = f"team {team_id}, season {COLLEGE_XC_SEASON}, gender {gender} — {note}"
+                roster_notes.append(detail)
+                team_cb(f"[{t_idx+1}/{n_teams}] No athletes for {detail}", 100)
                 continue
 
             team_cb(
@@ -459,7 +548,9 @@ def run_college_scrape(team_ids, gender, selected_events, status_callback=None):
                 time.sleep(random.uniform(0.25, 0.6))
 
         if not all_results:
-            return None, "No athletes found across any of the provided team IDs."
+            detail = " | ".join(roster_notes) if roster_notes else "no diagnostics captured"
+            hint = _season_hint(team_ids[0], gender, COLLEGE_XC_SEASON, creds) if team_ids else ""
+            return None, f"No athletes found. {detail}.{hint}"
 
         # ── 3. Build combined CSV ─────────────────────────────────────────
         cb("Building CSV...", 97)
