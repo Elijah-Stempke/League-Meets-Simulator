@@ -1,0 +1,9 @@
+# Allowable XC courses — one course name per line, exactly as it appears on Athletic.net.
+# Lines starting with # are ignored.
+# Only athletes whose 3-mile season-best was run on one of these courses will be included in the output.
+
+Detweiller Park
+Van Cortlandt Park
+Rim Rock Farm
+Nuttycombe Invitational Course
+Norris Farms

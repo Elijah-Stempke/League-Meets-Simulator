@@ -3,18 +3,43 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>League Simulator</title>
+<title>Track League Simulator</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body data-default-page="{{ app_config.default_page }}">
 <div class="app">
+
+  <!-- MOBILE TOPBAR (hidden on desktop) -->
+  <div class="mobile-topbar" id="mobileTopbar">
+    <button class="hamburger-btn" id="hamburgerBtn" aria-label="Open menu">
+      <span></span><span></span><span></span>
+    </button>
+    <span class="mobile-topbar-title" id="mobileTopbarTitle">My Leagues</span>
+  </div>
+
+  <!-- SIDEBAR OVERLAY (mobile only) -->
+  <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
   <!-- SIDEBAR -->
   <div class="sidebar">
     <div class="sidebar-header">
       <div class="sidebar-title-row">
-        <span class="sidebar-title">My Leagues</span>
+        <div class="app-switcher">
+          <button class="app-switcher-btn" id="appSwitcherBtn">
+            <span id="appSwitcherLabel">My Leagues</span>
+            <span class="switcher-caret">▾</span>
+          </button>
+        </div>
         <button class="new-league-btn" id="newLeagueBtn" title="Create new league">+</button>
+      </div>
+      <!-- Rendered outside sidebar so overflow:hidden doesn't clip it -->
+      <div class="app-switcher-menu" id="appSwitcherMenu">
+        <div class="app-switcher-item active" data-mode="leagues">Track League Simulator</div>
+        <div class="app-switcher-item" data-mode="meet-scraper">Meet Scraper</div>
+        <div class="app-switcher-item" data-mode="college-scraper">College Scraper</div>
+        <div class="app-switcher-item" data-mode="xc-scraper">Clovis Conversions</div>
+        <div class="app-switcher-item" data-mode="xc-sim">XC Meet Simulator</div>
+        <div class="app-switcher-item" data-mode="credentials">Credentials</div>
       </div>
       <div class="gender-toggle">
         <button class="gender-btn active" data-gender="M">Boys</button>
@@ -59,6 +84,23 @@
     </div>
     <div class="modal-body" id="winnerModalBody">
       <!-- Rendered by JS -->
+    </div>
+  </div>
+</div>
+
+<!-- FINALS ATHLETE SELECTOR MODAL -->
+<div class="modal-backdrop" id="finalsAthleteModal" style="display:none;">
+  <div class="modal-box finals-athlete-modal-box">
+    <div class="modal-header">
+      <span class="modal-title" id="finalsAthleteModalTitle">Configure Athletes</span>
+      <button class="modal-close" id="finalsAthleteModalClose">×</button>
+    </div>
+    <div class="finals-athlete-modal-body" id="finalsAthleteModalBody">
+      <!-- Rendered by JS -->
+    </div>
+    <div class="modal-footer">
+      <button class="step-btn" id="finalsAthleteSelectAllBtn">Select all</button>
+      <button class="step-btn primary" id="finalsAthleteConfirmBtn">Confirm</button>
     </div>
   </div>
 </div>

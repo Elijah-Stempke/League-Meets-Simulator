@@ -1,4 +1,6 @@
 flask
+curl_cffi
+beautifulsoup4
 selenium
 webdriver-manager
-beautifulsoup4
+requests

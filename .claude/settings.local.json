@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell($content = Get-Content \"d:\\\\Coding Projects\\\\League Standings Sim\\\\League-Meets-Simulator\\\\static\\\\style.css\" -Raw; \"Total lines: $\\(\\($content -split \"`n\"\\).Count\\)\")"
+    ]
+  }
+}
