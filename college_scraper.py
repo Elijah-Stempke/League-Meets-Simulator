@@ -222,14 +222,12 @@ def _roster_via_season_best(team_id, gender, season, creds):
     return _team_name_from(data), athletes, len(records)
 
 
-def _roster_via_get_athletes(team_id, gender, season, creds):
+def _roster_via_get_athletes(team_id, gender, season, creds, team_token):
     """
     Roster from GetAthletes. This endpoint resolves the team from a team-scoped
     'anettokens' JWT rather than the query string, so it only works when that
-    token can be found. Returns (team_name, athletes, raw_count).
+    token could be found. Returns (team_name, athletes, raw_count).
     """
-    college_name, team_token = _fetch_team_context(team_id, season, creds)
-
     extra = {"anettokens": team_token} if team_token else None
     data = _api_get(
         "/api/v1/TeamHome/GetAthletes",
@@ -250,7 +248,7 @@ def _roster_via_get_athletes(team_id, gender, season, creds):
         seen.add(athlete_id)
         athletes.append((athlete_id, name))
 
-    return college_name, athletes, len(entries)
+    return _team_name_from(data), athletes, len(entries)
 
 
 def fetch_college_roster(team_id, gender, season, creds):
@@ -265,22 +263,35 @@ def fetch_college_roster(team_id, gender, season, creds):
     instead of just vanishing.
     """
     notes = []
-    college_name = None
 
-    for label, fetch in (
-        ("GetSeasonBest",  _roster_via_season_best),
-        ("GetAthletes",    _roster_via_get_athletes),
-    ):
-        try:
-            name, athletes, raw_count = fetch(team_id, gender, season, creds)
-        except Exception as e:
-            notes.append(f"{label} failed: {e}")
-            continue
+    # TeamNav is the authoritative source for the display name ("UC San Diego"
+    # rather than "Team 21488"), and it also carries the team-scoped token the
+    # GetAthletes fallback needs — so one call covers both.
+    college_name, team_token = _fetch_team_context(team_id, season, creds)
 
-        college_name = college_name or name
+    try:
+        nav_name, athletes, raw_count = _roster_via_season_best(
+            team_id, gender, season, creds
+        )
+        college_name = college_name or nav_name
         if athletes:
-            return (college_name or f"Team {team_id}"), athletes, f"{label}: {len(athletes)} athlete(s)"
-        notes.append(f"{label}: {raw_count} record(s) returned, 0 matched gender={gender}")
+            return (college_name or f"Team {team_id}"), athletes, \
+                   f"GetSeasonBest: {len(athletes)} athlete(s)"
+        notes.append(f"GetSeasonBest: {raw_count} record(s) returned, 0 matched gender={gender}")
+    except Exception as e:
+        notes.append(f"GetSeasonBest failed: {e}")
+
+    try:
+        nav_name, athletes, raw_count = _roster_via_get_athletes(
+            team_id, gender, season, creds, team_token
+        )
+        college_name = college_name or nav_name
+        if athletes:
+            return (college_name or f"Team {team_id}"), athletes, \
+                   f"GetAthletes: {len(athletes)} athlete(s)"
+        notes.append(f"GetAthletes: {raw_count} record(s) returned, 0 matched gender={gender}")
+    except Exception as e:
+        notes.append(f"GetAthletes failed: {e}")
 
     return (college_name or f"Team {team_id}"), [], "; ".join(notes)
 
