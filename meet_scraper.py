@@ -461,9 +461,11 @@ def run_meet_scrape(meet_id, gender, selected_events, status_callback=None):
         if status_callback:
             status_callback(msg, pct)
 
-    driver = make_driver()
+    driver = None
 
     try:
+        driver = make_driver()
+
         # ── 1. Get team list ──────────────────────────────────────────────
         cb("Fetching teams from meet page...", 2)
         teams = scrape_meet_teams(driver, meet_id, status_callback=lambda m, p=None: cb(m, p))
@@ -589,4 +591,5 @@ def run_meet_scrape(meet_id, gender, selected_events, status_callback=None):
         return None, str(e)
 
     finally:
-        driver.quit()
+        if driver is not None:
+            driver.quit()

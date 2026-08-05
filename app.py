@@ -687,9 +687,13 @@ def run_meet_scraper():
             if pct is not None:
                 meet_scrape_jobs[job_key]["progress"] = int(pct)
 
-        csv_data, error = run_meet_scrape(
-            meet_id, gender, selected_events, status_callback=status_cb
-        )
+        try:
+            csv_data, error = run_meet_scrape(
+                meet_id, gender, selected_events, status_callback=status_cb
+            )
+        except Exception as e:
+            csv_data, error = None, str(e)
+
         meet_scrape_jobs[job_key].update({
             "running":  False,
             "csv_data": csv_data,
@@ -772,9 +776,13 @@ def run_college_scraper():
             if pct is not None:
                 college_scrape_jobs[job_key]["progress"] = int(pct)
 
-        csv_data, error = run_college_scrape(
-            team_ids, gender, selected_events, status_callback=status_cb
-        )
+        try:
+            csv_data, error = run_college_scrape(
+                team_ids, gender, selected_events, status_callback=status_cb
+            )
+        except Exception as e:
+            csv_data, error = None, str(e)
+
         college_scrape_jobs[job_key].update({
             "running":  False,
             "csv_data": csv_data,
@@ -847,7 +855,11 @@ def run_xc_scraper():
             if pct is not None:
                 xc_scrape_jobs[job_key]["progress"] = int(pct)
 
-        csv_data, error = run_xc_scrape(team_ids, gender, status_callback=status_cb)
+        try:
+            csv_data, error = run_xc_scrape(team_ids, gender, status_callback=status_cb)
+        except Exception as e:
+            csv_data, error = None, str(e)
+
         xc_scrape_jobs[job_key].update({
             "running":  False,
             "csv_data": csv_data,
@@ -946,7 +958,11 @@ def xc_create_conference():
             for i, (team_id, anet_id) in enumerate(teams):
                 job_key = f"xcteam_{team_id}"
                 xcsim_sync_jobs[job_key] = {"running": True, "message": "Syncing...", "count": 0, "error": None}
-                count, error = scrape_xc_team_for_sim(team_id, anet_id)
+                try:
+                    count, error = scrape_xc_team_for_sim(team_id, anet_id)
+                except Exception as e:
+                    count, error = 0, str(e)
+
                 xcsim_sync_jobs[job_key] = {
                     "running": False,
                     "message": "Done" if not error else error,
@@ -1099,7 +1115,11 @@ def xc_team_sync(xc_team_id):
 
     def run():
         xcsim_sync_jobs[job_key] = {"running": True, "message": "Syncing...", "count": 0, "error": None}
-        count, error = scrape_xc_team_for_sim(xc_team_id, anet_id)
+        try:
+            count, error = scrape_xc_team_for_sim(xc_team_id, anet_id)
+        except Exception as e:
+            count, error = 0, str(e)
+
         xcsim_sync_jobs[job_key] = {
             "running": False,
             "message": "Done" if not error else error,

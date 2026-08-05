@@ -6,6 +6,7 @@ obtained from your browser's DevTools Network tab.
 Credentials are stored in anet_creds.json in the project directory.
 """
 
+import os
 import re
 import json
 import uuid
@@ -17,6 +18,7 @@ from curl_cffi import requests
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
+from selenium.common.exceptions import WebDriverException
 from webdriver_manager.chrome import ChromeDriverManager
 from bs4 import BeautifulSoup
 
@@ -174,6 +176,46 @@ def refresh_token_if_needed(creds):
 # SELENIUM UTILITIES (used by meet_scraper and college_scraper)
 # ---------------------------
 
+# webdriver_manager installs chromedriver, but never the browser itself. If the
+# browser is missing or installed somewhere unusual, Selenium fails with the
+# unhelpful "cannot find Chrome binary", so we look in the usual places first.
+_BROWSER_CANDIDATES = (
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+)
+
+_NO_BROWSER_HELP = (
+    "Could not find Chrome, which the Meet Scraper and College Scraper both need. "
+    "Either install Google Chrome (https://www.google.com/chrome/), or set the "
+    "CHROME_BINARY environment variable to the full path of an existing "
+    "chrome.exe or brave.exe."
+)
+
+
+def find_browser_binary():
+    """
+    Return a path to a Chromium-based browser, or None to let Selenium fall back
+    to its own auto-detection. Set CHROME_BINARY to override.
+    """
+    override = os.environ.get("CHROME_BINARY", "").strip().strip('"')
+    if override:
+        if Path(override).exists():
+            return override
+        print(f"Warning: CHROME_BINARY points at '{override}', which does not exist — ignoring.")
+
+    for candidate in _BROWSER_CANDIDATES:
+        path = os.path.expandvars(candidate)
+        if "%" in path:
+            continue  # env var wasn't set, so the path never resolved
+        if Path(path).exists():
+            return path
+    return None
+
+
 def make_driver():
     opts = Options()
     opts.add_argument("--headless=new")
@@ -183,10 +225,20 @@ def make_driver():
     opts.add_argument("--no-sandbox")
     opts.add_argument("--disable-dev-shm-usage")
     opts.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36")
-    driver = webdriver.Chrome(
-        service=Service(ChromeDriverManager().install()),
-        options=opts,
-    )
+
+    binary = find_browser_binary()
+    if binary:
+        opts.binary_location = binary
+
+    try:
+        driver = webdriver.Chrome(
+            service=Service(ChromeDriverManager().install()),
+            options=opts,
+        )
+    except WebDriverException as e:
+        if "cannot find chrome binary" in str(e).lower():
+            raise RuntimeError(_NO_BROWSER_HELP) from e
+        raise
     driver.execute_cdp_cmd("Network.enable", {})
     driver.execute_cdp_cmd("Network.setBlockedURLs", {"urls": [
         "*.png", "*.jpg", "*.gif", "*.svg", "*.woff", "*.woff2",
@@ -221,8 +273,13 @@ def _parse_cookie_str(cookie_str):
     return cookies
 
 
-def _api_get(path, params, creds):
-    """Authenticated GET to the athletic.net API. Returns parsed JSON."""
+def _api_get(path, params, creds, extra_headers=None):
+    """
+    Authenticated GET to the athletic.net API. Returns parsed JSON.
+
+    extra_headers is merged in last — used to pass endpoint-specific headers
+    such as the team-scoped 'anettokens' JWT that TeamHome endpoints want.
+    """
     headers = {
         "accept": "application/json, text/plain, */*",
         "accept-language": "en-US,en;q=0.9",
@@ -244,6 +301,8 @@ def _api_get(path, params, creds):
         "sec-fetch-site": "same-origin",
         "sec-gpc": "1",
     }
+    if extra_headers:
+        headers.update(extra_headers)
     resp = requests.get(
         f"https://www.athletic.net{path}",
         params=params,
