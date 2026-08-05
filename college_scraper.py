@@ -150,6 +150,29 @@ def _collect_jwts(obj, depth=0, found=None):
     return found
 
 
+# ---------------------------------------------------------------------------
+# MARK FORMATTING
+# ---------------------------------------------------------------------------
+
+# A time with no fractional part: "52", "16:32", "1:02:33".
+_TIME_NO_DECIMAL = re.compile(r"^\d+(?::\d{2})*$")
+
+
+def _format_mark(raw, event):
+    """
+    Turn an API Result string into the mark written to the CSV.
+
+    Strips timing-suffix letters ("9:03.57a" -> "9:03.57"), then forces a
+    decimal onto whole-second times ("16:32" -> "16:32.0") so the column parses
+    consistently in a spreadsheet. Field marks are left alone — feet/inches
+    notation isn't a decimal quantity.
+    """
+    mark = _clean_result(raw or "")
+    if not mark or is_field_event(event):
+        return mark
+    return f"{mark}.0" if _TIME_NO_DECIMAL.match(mark) else mark
+
+
 def _jwt_team_id(token):
     """Return the teamId claim from a jwtTeamHome token, or None."""
     try:
@@ -410,7 +433,7 @@ def fetch_athlete_hs_prs(athlete_id, tf_events, xc_events, creds, school_cache):
                         lower_is_better=not is_field_event(ev),
                     )
                     if rec:
-                        marks[ev] = _clean_result(rec.get("Result", ""))
+                        marks[ev] = _format_mark(rec.get("Result", ""), ev)
 
     # ── Cross Country ────────────────────────────────────────────────────
     if xc_events:
@@ -433,7 +456,7 @@ def fetch_athlete_hs_prs(athlete_id, tf_events, xc_events, creds, school_cache):
                         "SortValue",
                     )
                     if rec:
-                        marks[ev] = _clean_result(rec.get("Result", ""))
+                        marks[ev] = _format_mark(rec.get("Result", ""), ev)
 
     hs_school = ""
     if school_id is not None:
